@@ -453,7 +453,11 @@ function goLocal(){
   pill('Preview mode. Sketches you add here won’t be saved.',5000);build();
 }
 /* GitHub Pages: every image in the drawings folder becomes a page, in file-name order */
-function captionFrom(name){return name.replace(/\.[^.]+$/,'').replace(/^\d+[\s._-]*/,'').replace(/[_]+/g,' ').trim()}
+function captionFrom(name){
+  let c=name.replace(/\.[^.]+$/,'').replace(/[_]+/g,' ').trim();
+  c=c.replace(/^(sketch|drawing|page|image|img|scan|untitled)?[\s._-]*\d+[\s._-]*/i,'').trim();
+  return /^(sketch|drawing|page|image|img|scan|untitled)$/i.test(c)?'':c;
+}
 (async()=>{
   const m=location.hostname.match(/^([^.]+)\.github\.io$/i);
   if(!m){goLocal();return}
@@ -461,16 +465,26 @@ function captionFrom(name){return name.replace(/\.[^.]+$/,'').replace(/^\d+[\s._
   const owner=m[1],seg=location.pathname.split('/').filter(Boolean);
   const repo=(seg[0]&&!/\.html?$/i.test(seg[0]))?seg[0]:owner+'.github.io';
   let settings={};try{const r=await fetch('settings.json',{cache:'no-store'});if(r.ok)settings=await r.json()}catch(e){}
-  let list=[];
+  let list=[],folder='';
+  const api=`https://api.github.com/repos/${owner}/${repo}/contents/`;
+  const isImg=x=>x&&x.type==='file'&&/\.(jpe?g|png|webp|gif)$/i.test(x.name);
   try{
-    const r=await fetch(`https://api.github.com/repos/${owner}/${repo}/contents/drawings`,{cache:'no-store'});
-    if(r.status===404){pill('No drawings folder yet. Upload your drawings into a folder called “drawings”.',0)}
-    else if(!r.ok){pill('Couldn’t load the drawings right now. Try again in a few minutes.',0)}
-    else{list=(await r.json()).filter(x=>x&&x.type==='file'&&/\.(jpe?g|png|webp|gif)$/i.test(x.name))
-      .sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));pill('')}
+    /* find the folder with the drawings: the one named in settings.json, else drawings/sketches, else any folder with images */
+    const r=await fetch(api,{cache:'no-store'});
+    if(!r.ok){pill(r.status===404?'Couldn’t find this repository. Make sure it’s public.':'Couldn’t load the drawings right now. Try again in a few minutes.',0)}
+    else{
+      const root=await r.json();const dirs=root.filter(x=>x&&x.type==='dir');
+      const want=typeof settings.folder==='string'?settings.folder.toLowerCase():'';
+      const pick=dirs.find(d=>d.name.toLowerCase()===want)||dirs.find(d=>/^(drawings|sketches|sketch|images|art)$/i.test(d.name))||dirs[0];
+      if(pick){const r2=await fetch(api+encodeURIComponent(pick.name),{cache:'no-store'});if(r2.ok){folder=pick.name;list=(await r2.json()).filter(isImg)}}
+      if(!list.length){list=root.filter(isImg);folder=''}
+      list.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true,sensitivity:'base'}));
+      pill(list.length?'':'No drawings found. Upload your images into a folder in this repository.',list.length?0:0);
+    }
   }catch(e){pill('Couldn’t load the drawings. Check your connection.',0)}
   lastJSON='';
-  apply({title:settings.title,artist:settings.artist,pages:list.map(x=>({url:'drawings/'+encodeURIComponent(x.name),caption:captionFrom(x.name)}))});
+  const base=folder?encodeURIComponent(folder)+'/':'';
+  apply({title:settings.title,artist:settings.artist,pages:list.map(x=>({url:base+encodeURIComponent(x.name),caption:captionFrom(x.name)}))});
   if(!list.length)build();
 })();
 })();
